@@ -1,0 +1,75 @@
+import yfinance as yf
+import requests
+import time
+from datetime import datetime
+
+# --- 設定區 ---
+LINE_TOKEN = "YOUR_LINE_NOTIFY_TOKEN"  # 這裡貼上你的 Token
+
+# 設定監控目標與目標價 (以 00919 為例，跌破 24 元警示；00907 跌破 14.5 元警示)
+WATCH_LIST = {
+    "00919": {"target_price": 24.0, "name": "群益台灣精選高息", "alert_sent": False},
+    "00907": {"target_price": 14.5, "name": "永豐優息存股", "alert_sent": False}
+}
+
+# --- 功能函式 ---
+
+def send_line_message(msg):
+    """發送 LINE Notify 通知"""
+    url = "https://notify-api.line.me/api/notify"
+    headers = {"Authorization": "Bearer " + LINE_TOKEN}
+    data = {"message": msg}
+    try:
+        response = requests.post(url, headers=headers, data=data)
+        if response.status_code == 200:
+            print(f"✅ LINE 通知發送成功: {msg[:20]}...")
+        else:
+            print(f"❌ LINE 通知失敗，狀態碼: {response.status_code}")
+    except Exception as e:
+        print(f"❌ 發送錯誤: {e}")
+
+def monitor_etf():
+    print(f"🚀 監控啟動時間: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("-" * 40)
+    
+    while True:
+        try:
+            for symbol, info in WATCH_LIST.items():
+                # 抓取即時報價
+                ticker = yf.Ticker(f"{symbol}.TW")
+                # 取得最新一筆成交價
+                data = ticker.history(period="1d")
+                if data.empty:
+                    continue
+                
+                current_price = round(data['Close'].iloc[-1], 2)
+                target = info['target_price']
+                name = info['name']
+                
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] {symbol} {name}: {current_price} (目標: {target})")
+                
+                # 檢查是否觸發警示
+                if current_price <= target:
+                    if not info['alert_sent']:
+                        msg = f"\n📢 買點提醒！\n標的: {symbol} {name}\n現價: {current_price}\n低於目標價: {target}\n請確認進場時機！"
+                        send_line_message(msg)
+                        info['alert_sent'] = True # 標記已發送，避免洗版
+                else:
+                    # 如果價格回升到目標價以上，重置警示標記，下次跌破可再次通知
+                    if info['alert_sent']:
+                        print(f"♻️ {symbol} 價格已回升，警示重置。")
+                        info['alert_sent'] = False
+            
+            # 每 60 秒抓取一次 (盤中建議不要太頻繁，避免被 Yahoo 鎖 IP)
+            time.sleep(60)
+            
+        except KeyboardInterrupt:
+            print("\n👋 監控已手動停止。")
+            break
+        except Exception as e:
+            print(f"⚠️ 發生未知錯誤: {e}")
+            time.sleep(10)
+
+# --- 執行 ---
+if __name__ == "__main__":
+    monitor_etf()
